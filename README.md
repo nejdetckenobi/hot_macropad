@@ -71,6 +71,7 @@ Example layout:
 ~/.config/hot_macropad/
  ├─ default/
  │   ├─ KEY_A.sh
+ │   ├─ KEY_A.config
  │   ├─ KEY_B.sh
  │   └─ KEY_F13.sh
  ├─ page1/
@@ -88,9 +89,8 @@ Rules:
 * One script per key
 * Script name must match the key code (e.g. `KEY_A.sh`)
 * Scripts must be executable
-* To prevent a script from running while the screen is locked, create an empty
-  marker with the same key name and a `.lock-sensitive` suffix (e.g.
-  `KEY_A.lock-sensitive`)
+* Optional per-key settings go in a file with the same key name and a `.config`
+  suffix (e.g. `KEY_A.config`), with one option per line
 
 ---
 
@@ -149,11 +149,22 @@ Make it executable:
 chmod +x ~/.config/hot_macropad/default/KEY_A.sh
 ```
 
-To skip this script while the screen is locked:
+To run this script synchronously and allow it to run while the screen is locked,
+create `~/.config/hot_macropad/default/KEY_A.config` with:
 
 ```
-touch ~/.config/hot_macropad/default/KEY_A.lock-sensitive
+sync
+lock-insensitive
 ```
+
+Supported options:
+
+* `sync`: wait for the script to finish and process its output. Only synchronous
+  scripts can switch pages with `PAGE=...`.
+* `lock-insensitive`: allow the script to run while the screen is locked.
+
+If the config file does not exist, the script runs asynchronously and is
+skipped while the screen is locked.
 
 ---
 

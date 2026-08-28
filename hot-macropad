@@ -108,6 +108,15 @@ is_screen_locked() {
     return 1
 }
 
+# Return success when a key config contains the requested option as an exact
+# line. Missing config files leave all options disabled.
+key_config_has_option() {
+    local config_file="$1"
+    local option="$2"
+
+    [[ -f "$config_file" ]] && grep -Fxq -- "$option" "$config_file"
+}
+
 # evtest output is parsed to extract key name and value
 # Use stdbuf for line-buffered output so logs appear immediately
 stdbuf -oL evtest --grab "$DEVICE" | while read -r line; do
@@ -122,21 +131,29 @@ stdbuf -oL evtest --grab "$DEVICE" | while read -r line; do
         0)
             # RELEASE
             script="$CONFIG_DIR/$CURRENT_PAGE/$key.sh"
-            lock_sensitive_marker="$CONFIG_DIR/$CURRENT_PAGE/$key.lock-sensitive"
+            key_config="$CONFIG_DIR/$CURRENT_PAGE/$key.config"
 
             if [[ ! -e "$script" ]]; then
                 echo "[WARN] $CURRENT_PAGE/$key script not found"
             elif [[ ! -x "$script" ]]; then
                 echo "[WARN] $CURRENT_PAGE/$key script exists but is not executable"
-            elif [[ -e "$lock_sensitive_marker" ]] && is_screen_locked; then
+            elif ! key_config_has_option "$key_config" "lock-insensitive" && is_screen_locked; then
                 echo "[SKIP] $CURRENT_PAGE/$key (screen locked)"
             else
                 echo "[RUN] $CURRENT_PAGE/$key"
 
-                output=$("$script" 2>&1)
-                echo "$output"
-
-                apply_page_change "$output"
+                if key_config_has_option "$key_config" "sync"; then
+                    if output=$("$script" 2>&1); then
+                        [[ -n "$output" ]] && printf '%s\n' "$output"
+                        apply_page_change "$output"
+                    else
+                        status=$?
+                        [[ -n "$output" ]] && printf '%s\n' "$output"
+                        echo "[ERROR] $CURRENT_PAGE/$key exited with status $status"
+                    fi
+                else
+                    "$script" 2>&1 &
+                fi
             fi
             ;;
     esac
