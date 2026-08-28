@@ -72,6 +72,42 @@ apply_page_change() {
     fi
 }
 
+# Return success when the user's graphical session is locked. Prefer the
+# session exported by the environment, then the user's primary display
+# session, and finally any active local session owned by the user.
+is_screen_locked() {
+    command -v loginctl >/dev/null 2>&1 || return 1
+
+    local session_id="${XDG_SESSION_ID:-}"
+    local locked_hint
+
+    if [[ -z "$session_id" ]]; then
+        session_id=$(loginctl show-user "$(id -u)" --property=Display --value 2>/dev/null || true)
+    fi
+
+    if [[ -n "$session_id" ]]; then
+        locked_hint=$(loginctl show-session "$session_id" --property=LockedHint --value 2>/dev/null || true)
+        [[ "$locked_hint" == "yes" ]] && return 0
+        [[ "$locked_hint" == "no" ]] && return 1
+    fi
+
+    while read -r session_id _; do
+        [[ -z "$session_id" ]] && continue
+
+        local session_uid active remote
+        session_uid=$(loginctl show-session "$session_id" --property=User --value 2>/dev/null || true)
+        active=$(loginctl show-session "$session_id" --property=Active --value 2>/dev/null || true)
+        remote=$(loginctl show-session "$session_id" --property=Remote --value 2>/dev/null || true)
+
+        [[ "$session_uid" != "$(id -u)" || "$active" != "yes" || "$remote" == "yes" ]] && continue
+
+        locked_hint=$(loginctl show-session "$session_id" --property=LockedHint --value 2>/dev/null || true)
+        [[ "$locked_hint" == "yes" ]] && return 0
+    done < <(loginctl list-sessions --no-legend --no-pager 2>/dev/null || true)
+
+    return 1
+}
+
 # evtest output is parsed to extract key name and value
 # Use stdbuf for line-buffered output so logs appear immediately
 stdbuf -oL evtest --grab "$DEVICE" | while read -r line; do
@@ -86,11 +122,14 @@ stdbuf -oL evtest --grab "$DEVICE" | while read -r line; do
         0)
             # RELEASE
             script="$CONFIG_DIR/$CURRENT_PAGE/$key.sh"
+            lock_sensitive_marker="$CONFIG_DIR/$CURRENT_PAGE/$key.lock-sensitive"
 
             if [[ ! -e "$script" ]]; then
                 echo "[WARN] $CURRENT_PAGE/$key script not found"
             elif [[ ! -x "$script" ]]; then
                 echo "[WARN] $CURRENT_PAGE/$key script exists but is not executable"
+            elif [[ -e "$lock_sensitive_marker" ]] && is_screen_locked; then
+                echo "[SKIP] $CURRENT_PAGE/$key (screen locked)"
             else
                 echo "[RUN] $CURRENT_PAGE/$key"
 

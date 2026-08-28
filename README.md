@@ -86,6 +86,9 @@ Rules:
 * One script per key
 * Script name must match the key code (e.g. `KEY_A.sh`)
 * Scripts must be executable
+* To prevent a script from running while the screen is locked, create an empty
+  marker with the same key name and a `.lock-sensitive` suffix (e.g.
+  `KEY_A.lock-sensitive`)
 
 ---
 
@@ -142,6 +145,12 @@ Make it executable:
 
 ```
 chmod +x ~/.config/hot_macropad/default/KEY_A.sh
+```
+
+To skip this script while the screen is locked:
+
+```
+touch ~/.config/hot_macropad/default/KEY_A.lock-sensitive
 ```
 
 ---
