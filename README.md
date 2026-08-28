@@ -1,5 +1,7 @@
 # Hot Macropad
 
+[![ShellCheck](https://github.com/nejdetckenobi/hot_macropad/actions/workflows/shellcheck.yaml/badge.svg)](https://github.com/nejdetckenobi/hot_macropad/actions/workflows/shellcheck.yaml)
+
 Hot Macropad is a user-level macropad daemon for Linux.
 It listens to input events from a macropad device and executes user-defined scripts per key, with optional page switching.
 
@@ -41,7 +43,7 @@ Install the script into your PATH:
 
 ```
 mkdir -p ~/bin
-cp hot-macropad.sh ~/bin/hot-macropad
+cp hot-macropad ~/bin/hot-macropad
 chmod +x ~/bin/hot-macropad
 ```
 

@@ -47,7 +47,7 @@ fi
 
 # Check scripts in the current page and warn if missing or not executable
 shopt -s nullglob
-scripts=($CONFIG_DIR/$CURRENT_PAGE/*.sh)
+scripts=("$CONFIG_DIR/$CURRENT_PAGE"/*.sh)
 if [[ ${#scripts[@]} -eq 0 ]]; then
     echo "[WARN] No scripts found in page $CURRENT_PAGE"
 fi
