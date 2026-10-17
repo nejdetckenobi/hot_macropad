@@ -1,7 +1,5 @@
 # Hot Macropad
 
-[![ShellCheck](https://github.com/nejdetckenobi/hot_macropad/actions/workflows/shellcheck.yaml/badge.svg)](https://github.com/nejdetckenobi/hot_macropad/actions/workflows/shellcheck.yaml)
-
 Hot Macropad is a user-level macropad daemon for Linux.
 It listens to input events from a macropad device and executes user-defined scripts per key, with optional page switching.
 
@@ -26,6 +24,7 @@ sudo apt -f install
 This will:
 
 * Install the `hot-macropad` script to `/usr/bin/hot-macropad`
+* Install the `hot-macropad-setup` helper to `/usr/bin/hot-macropad-setup`
 * Install the systemd **user** unit template
 
 ---
@@ -45,6 +44,8 @@ Install the script into your PATH:
 mkdir -p ~/bin
 cp hot-macropad ~/bin/hot-macropad
 chmod +x ~/bin/hot-macropad
+cp hot-macropad-setup ~/bin/hot-macropad-setup
+chmod +x ~/bin/hot-macropad-setup
 ```
 
 Install the systemd user unit file:
@@ -94,7 +95,47 @@ Rules:
 
 ---
 
+## Command-line Usage
+
+```
+hot-macropad DEVICE [default_page] [config_dir]
+```
+
+* `DEVICE` is an absolute input device path, a path-based systemd instance, or
+  a device name under `/dev/input/by-id/`.
+* `default_page` is optional and defaults to `default`.
+* `config_dir` is optional and defaults to
+  `$XDG_CONFIG_HOME/hot_macropad`, or `~/.config/hot_macropad` when
+  `XDG_CONFIG_HOME` is not set.
+
+To start another macropad with a different configuration directory:
+
+```
+hot-macropad usb-ANOTHER-DEVICE-event-kbd default ~/.config/streaming_macropad
+```
+
+---
+
 ## systemd Usage After Installation
+
+### Interactive Setup with percol
+
+Run the setup helper from a terminal:
+
+```
+hot-macropad-setup
+```
+
+The helper lists entries from `/dev/input/by-id/` in `percol`. After a device
+is selected, it:
+
+* Creates `~/.config/hot_macropad/DEVICE_NAME/default/`
+* Writes an instance-specific systemd override under
+  `~/.config/systemd/user/`
+* Reloads the user systemd manager
+* Enables and starts the selected device instance
+
+Each selected device gets an independent config directory.
 
 ### Recommended Method (by-id)
 
@@ -123,6 +164,33 @@ View logs:
 ```
 journalctl --user -u hot-macropad@usb-MYINPUTDEVICE-event-kbd.service -f
 ```
+
+### Use a Different Config Directory with systemd
+
+Create an instance-specific override:
+
+```
+systemctl --user edit hot-macropad@usb-MYINPUTDEVICE-event-kbd.service
+```
+
+Add:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/hot-macropad %i default %h/.config/streaming_macropad
+```
+
+Then restart that instance:
+
+```
+systemctl --user daemon-reload
+systemctl --user restart hot-macropad@usb-MYINPUTDEVICE-event-kbd.service
+```
+
+Each device instance can use its own config directory this way. The empty
+`ExecStart=` line is required to clear the command inherited from the unit
+template.
 
 ---
 
