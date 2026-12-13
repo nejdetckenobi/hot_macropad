@@ -24,6 +24,7 @@ sudo apt -f install
 This will:
 
 * Install the `hot-macropad` script to `/usr/bin/hot-macropad`
+* Install the `hot-macropad-config` editor to `/usr/bin/hot-macropad-config`
 * Install the systemd **user** unit template
 
 ---
@@ -43,6 +44,8 @@ Install the script into your PATH:
 mkdir -p ~/bin
 cp hot-macropad ~/bin/hot-macropad
 chmod +x ~/bin/hot-macropad
+cp hot-macropad-config ~/bin/hot-macropad-config
+chmod +x ~/bin/hot-macropad-config
 ```
 
 Install the systemd user unit file:
@@ -114,6 +117,35 @@ hot-macropad usb-ANOTHER-DEVICE-event-kbd default ~/.config/streaming_macropad
 ---
 
 ## systemd Usage After Installation
+
+### Interactive Configuration
+
+Run the editor as your normal user, from a terminal:
+
+```
+hot-macropad-config
+```
+
+It needs `whiptail` and can:
+
+* Add a device: writes a udev rule that gives the macropad a persistent name,
+  creates its own config directory and starts its service
+* Start, stop or remove the devices it added
+* Create and delete pages
+
+For a device named `editing` it uses:
+
+* `/etc/udev/rules.d/99-hot-macropad-editing.rules`
+* `/dev/input/macropad_editing`
+* `hot-macropad@dev-input-macropad_editing.service`
+* `~/.config/hot_macropad/editing/`
+
+The udev rule is shown before it is written, and `sudo` is used only for the
+udev steps. Removing a device keeps its config directory. Services that were
+set up by hand are not changed, except that running services restart after a
+page is deleted.
+
+The sections below describe the same setup without the editor.
 
 ### Recommended Method (by-id)
 
@@ -231,20 +263,22 @@ First, identify the current event device and inspect its attributes:
 udevadm info --attribute-walk --name=/dev/input/event12
 ```
 
-Find attributes that uniquely identify the device, such as `idVendor` and
-`idProduct`. Then create `/etc/udev/rules.d/99-hot-macropad.rules`. In this
+Find attributes that uniquely identify the device, such as `id/vendor` and
+`id/product`. Then create `/etc/udev/rules.d/99-hot-macropad.rules`. In this
 example, `editing-pad` is the custom name chosen for the device:
 
 ```udev
-SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ENV{ID_INPUT_KEYBOARD}=="1", SYMLINK+="input/editing-pad"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="1234", ATTRS{id/product}=="5678", ENV{ID_INPUT_KEYBOARD}=="1", SYMLINK+="input/editing-pad"
 ```
 
 Replace `1234` and `5678` with the values reported for your device. If more
 than one connected device has the same vendor and product IDs, add its serial
-number to the same rule to distinguish it:
+number to the same rule to distinguish it. The serial number is the `uniq`
+attribute, because udev requires all `ATTRS` in one rule to come from the same
+parent device:
 
 ```udev
-SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ATTRS{serial}=="DEVICE_SERIAL_NUMBER", ENV{ID_INPUT_KEYBOARD}=="1", SYMLINK+="input/editing-pad"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="1234", ATTRS{id/product}=="5678", ATTRS{uniq}=="DEVICE_SERIAL_NUMBER", ENV{ID_INPUT_KEYBOARD}=="1", SYMLINK+="input/editing-pad"
 ```
 
 Additional devices can have their own rules and names, for example

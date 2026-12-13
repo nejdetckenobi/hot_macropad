@@ -1,0 +1,411 @@
+#!/usr/bin/env bash
+
+# Interactive editor for macropad devices (udev rule + service) and pages.
+# Usage: hot-macropad-config
+
+set -euo pipefail
+shopt -s nullglob
+
+RULES_DIR=/etc/udev/rules.d
+DEV_INPUT=/dev/input
+SYS_INPUT=/sys/class/input
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+CONFIG_ROOT="$CONFIG_HOME/hot_macropad"
+UNIT_DIR="$CONFIG_HOME/systemd/user"
+# Sorts before override.conf, so `systemctl --user edit` changes win.
+DROP_IN_NAME=hot-macropad-config.conf
+
+# --- Devices ---------------------------------------------------------------
+
+rule_file() { echo "$RULES_DIR/99-hot-macropad-$1.rules"; }
+unit_name() { echo "hot-macropad@dev-input-macropad_$1.service"; }
+drop_in_dir() { echo "$UNIT_DIR/$(unit_name "$1").d"; }
+
+device_attr() { cat "$SYS_INPUT/$1/device/$2"; }
+
+# shortcut: keyboards only, extend when Consumer Control devices are supported
+list_keyboards() {
+    local path event
+
+    for path in "$SYS_INPUT"/event*; do
+        event="${path##*/}"
+        if udevadm info -q property -n "$DEV_INPUT/$event" |
+            grep -x 'ID_INPUT_KEYBOARD=1' >/dev/null; then
+            echo "$event"
+        fi
+    done
+}
+
+# Device names come from the hardware and end up in a root-owned rule file.
+# Anything that could close the quotes or act as a pattern becomes "*".
+udev_match() {
+    local LC_ALL=C
+    echo "${1//[^A-Za-z0-9 ._:\/()+-]/*}"
+}
+
+device_identity() {
+    printf 'ATTRS{id/vendor}=="%s", ATTRS{id/product}=="%s", ATTRS{name}=="%s"' \
+        "$(udev_match "$(device_attr "$1" id/vendor)")" \
+        "$(udev_match "$(device_attr "$1" id/product)")" \
+        "$(udev_match "$(device_attr "$1" name)")"
+}
+
+build_rule() {
+    local event="$1" alias="$2"
+    local uniq
+
+    uniq=$(udev_match "$(device_attr "$event" uniq)")
+    printf 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", %s%s, SYMLINK+="input/macropad_%s"\n' \
+        "$(device_identity "$event")" "${uniq:+, ATTRS{uniq\}==\"$uniq\"}" "$alias"
+}
+
+# Success when a rule for this device would also match another keyboard.
+is_ambiguous() {
+    local event="$1"
+    local uniq other
+
+    uniq=$(device_attr "$event" uniq)
+    while read -r other; do
+        [[ "$other" == "$event" ]] && continue
+        [[ "$(device_identity "$other")" == "$(device_identity "$event")" ]] || continue
+        [[ -z "$uniq" || "$(device_attr "$other" uniq)" == "$uniq" ]] && return 0
+    done < <(list_keyboards)
+
+    return 1
+}
+
+# Success when the device already has an alias or is grabbed by a daemon,
+# including services that were set up by hand.
+is_in_use() {
+    local target="$DEV_INPUT/$1"
+    local link command
+
+    for link in "$DEV_INPUT"/macropad_*; do
+        [[ "$(readlink -f "$link")" == "$target" ]] && return 0
+    done
+    while read -r command; do
+        [[ "$(readlink -f "${command##* }")" == "$target" ]] && return 0
+    done < <(pgrep -a -x evtest || true)
+
+    return 1
+}
+
+# Print the reason and fail when the alias cannot be used.
+check_alias() {
+    local LC_ALL=C
+    local alias="$1"
+
+    if [[ ! "$alias" =~ ^[a-z0-9_]+$ || "$alias" == default ]]; then
+        echo "Use only a-z, 0-9 and _ (and not \"default\")."
+    elif [[ -e "$(rule_file "$alias")" || -e "$(drop_in_dir "$alias")/$DROP_IN_NAME" ]]; then
+        echo "\"$alias\" is already set up. See $(rule_file "$alias")."
+    elif [[ -e "$CONFIG_ROOT/$alias" && ! -d "$CONFIG_ROOT/$alias/default" ]]; then
+        echo "\"$alias\" is already a page in $CONFIG_ROOT."
+    else
+        return 0
+    fi
+    return 1
+}
+
+list_devices() {
+    local path
+
+    for path in "$UNIT_DIR"/hot-macropad@dev-input-macropad_*.service.d/"$DROP_IN_NAME"; do
+        path="${path##*dev-input-macropad_}"
+        echo "${path%%.service.d/*}"
+    done
+}
+
+apply_rules() {
+    sudo udevadm control --reload &&
+        sudo udevadm trigger --settle --action=change "$SYS_INPUT/$1"
+}
+
+install_rule() {
+    local event="$1" alias="$2"
+    local file
+
+    file=$(rule_file "$alias")
+    build_rule "$event" "$alias" | sudo tee "$file" >/dev/null || return 1
+
+    if apply_rules "$event" &&
+        [[ "$(readlink -f "$DEV_INPUT/macropad_$alias")" == "$DEV_INPUT/$event" ]]; then
+        return 0
+    fi
+
+    echo "The udev rule did not create $DEV_INPUT/macropad_$alias. Removing it."
+    sudo rm -f "$file"
+    apply_rules "$event"
+    return 1
+}
+
+install_service() {
+    local alias="$1"
+    local dir
+
+    dir=$(drop_in_dir "$alias")
+    mkdir -p "$CONFIG_ROOT/$alias/default" "$dir" || return 1
+    printf '%s\n' \
+        '[Service]' \
+        'ExecStart=' \
+        "ExecStart=/usr/bin/hot-macropad %i default \"%E/hot_macropad/$alias\"" \
+        >"$dir/$DROP_IN_NAME" || return 1
+
+    systemctl --user daemon-reload &&
+        systemctl --user enable --now "$(unit_name "$alias")"
+}
+
+# `systemctl start` succeeds even when the daemon exits right away.
+is_running() {
+    sleep 1
+    systemctl --user is-active --quiet "$(unit_name "$1")"
+}
+
+remove_device() {
+    local alias="$1"
+    local dir event
+
+    dir=$(drop_in_dir "$alias")
+    event=$(readlink -f "$DEV_INPUT/macropad_$alias" || true)
+
+    # The drop-in goes last: while it exists the device stays listed, so a
+    # failed removal can be retried.
+    sudo rm -f "$(rule_file "$alias")" || return 1
+    systemctl --user disable --now "$(unit_name "$alias")" || return 1
+    if [[ "$event" == "$DEV_INPUT"/event* ]]; then
+        apply_rules "${event##*/}" || return 1
+    else
+        sudo udevadm control --reload || return 1
+    fi
+    rm -f "$dir/$DROP_IN_NAME" || return 1
+    rmdir --ignore-fail-on-non-empty "$dir" || return 1
+    systemctl --user daemon-reload
+}
+
+# --- Pages -----------------------------------------------------------------
+
+# Device config directories live next to the shared pages. They are the ones
+# that contain a default page themselves.
+list_pages() {
+    local dir="$1"
+    local path
+
+    for path in "$dir"/*/; do
+        path="${path%/}"
+        [[ "$dir" == "$CONFIG_ROOT" && -d "$path/default" ]] && continue
+        echo "${path##*/}"
+    done
+}
+
+# Same names as the daemon accepts in PAGE=...
+is_page_name() {
+    local LC_ALL=C
+    [[ "$1" =~ ^[a-zA-Z0-9_-]+$ ]]
+}
+
+create_page() {
+    local dir="$1" page="$2"
+
+    if ! is_page_name "$page"; then
+        echo "Use only letters, digits, _ and -."
+        return 1
+    elif [[ -e "$dir/$page" ]]; then
+        echo "\"$page\" already exists in $dir."
+        return 1
+    fi
+    mkdir -p "$dir/$page"
+}
+
+delete_page() {
+    local dir="$1" page="$2"
+
+    if ! is_page_name "$page" || [[ "$page" == default ]]; then
+        echo "\"$page\" cannot be deleted."
+        return 1
+    fi
+    rm -rf "${dir:?}/$page" || return 1
+    # A daemon that is still on the deleted page could never leave it.
+    systemctl --user try-restart 'hot-macropad@*.service'
+}
+
+# --- Menus -----------------------------------------------------------------
+
+ui() { whiptail --title "Hot Macropad" "$@" 3>&1 1>&2 2>&3; }
+message() { ui --msgbox -- "$1" 18 76 || true; }
+confirm() { ui --defaultno --yesno -- "$1" 18 76; }
+ask() { ui --inputbox -- "$1" 10 76; }
+menu() {
+    local text="$1"
+    shift
+    ui --menu -- "$text" 20 76 10 "$@"
+}
+
+# Ask for the password on a plain screen, before output is captured.
+get_sudo() {
+    clear
+    echo "Administrator rights are needed to change udev rules."
+    sudo -v
+}
+
+add_device_menu() {
+    local items=()
+    local event name alias reason output
+
+    while read -r event; do
+        name=$(device_attr "$event" name)
+        items+=("$event" "${name:0:50}")
+    done < <(list_keyboards)
+    if [[ ${#items[@]} -eq 0 ]]; then
+        message "No keyboard-like input device found."
+        return
+    fi
+
+    event=$(menu "Select the macropad:" "${items[@]}") || return 0
+    name=$(device_attr "$event" name)
+
+    if [[ ! -r "$DEV_INPUT/$event" ]]; then
+        message "$DEV_INPUT/$event is not readable. Your user probably has to be in the \"input\" group."
+        return
+    elif is_in_use "$event"; then
+        message "\"$name\" is already used by a Hot Macropad service."
+        return
+    elif is_ambiguous "$event"; then
+        message "Another connected keyboard has the same name and IDs as \"$name\". A udev rule cannot tell them apart."
+        return
+    fi
+
+    confirm "ALL keys of \"$name\" will be captured by Hot Macropad and will stop working as a normal keyboard.
+
+Do not continue if this is your main keyboard. Is this the macropad?" || return 0
+
+    while true; do
+        alias=$(ask "Short name for this device (a-z, 0-9, _):") || return 0
+        reason=$(check_alias "$alias") && break
+        message "$reason"
+    done
+
+    output=$(build_rule "$event" "$alias")
+    confirm "This udev rule will be written to $(rule_file "$alias"):
+
+${output//, /,$'\n'}" || return 0
+
+    output=""
+    if ! get_sudo || ! output=$(install_rule "$event" "$alias" 2>&1); then
+        message "The udev rule could not be installed. $output"
+        return
+    fi
+    if ! output=$(install_service "$alias" 2>&1) || ! is_running "$alias"; then
+        message "The service is set up but not running. $output
+
+See: journalctl --user -u $(unit_name "$alias")"
+        return
+    fi
+    message "\"$alias\" is running.
+
+Put your key scripts in:
+$CONFIG_ROOT/$alias/default"
+}
+
+manage_device_menu() {
+    local items=()
+    local alias unit action output=""
+
+    while read -r alias; do
+        items+=("$alias" "$(systemctl --user is-active "$(unit_name "$alias")" || true)")
+    done < <(list_devices)
+    if [[ ${#items[@]} -eq 0 ]]; then
+        message "No device was added with this tool yet."
+        return
+    fi
+
+    alias=$(menu "Select a device:" "${items[@]}") || return 0
+    unit=$(unit_name "$alias")
+    action=$(menu "$alias" \
+        start "Start now and at login" \
+        stop "Stop now and at login" \
+        remove "Remove the service and the udev rule") || return 0
+
+    case "$action" in
+        start)
+            if ! output=$(systemctl --user enable --now "$unit" 2>&1) || ! is_running "$alias"; then
+                message "\"$alias\" is not running. $output
+
+See: journalctl --user -u $unit"
+            fi
+            ;;
+        stop)
+            output=$(systemctl --user disable --now "$unit" 2>&1) ||
+                message "\"$alias\" could not be stopped. $output"
+            ;;
+        remove)
+            confirm "Remove \"$alias\"? Its scripts are kept in:
+$CONFIG_ROOT/$alias" || return 0
+            if ! get_sudo || ! output=$(remove_device "$alias" 2>&1); then
+                message "\"$alias\" could not be removed completely. $output"
+            fi
+            ;;
+    esac
+}
+
+pages_menu() {
+    local items=(shared "Devices without their own config directory")
+    local choice dir page files output
+
+    while read -r choice; do
+        items+=("device:$choice" "Only $choice")
+    done < <(list_devices)
+
+    choice=$(menu "Whose pages?" "${items[@]}") || return 0
+    dir="$CONFIG_ROOT"
+    [[ "$choice" == device:* ]] && dir="$CONFIG_ROOT/${choice#device:}"
+
+    while true; do
+        items=("+" "Create a page")
+        while read -r page; do
+            files=("$dir/$page"/*.sh)
+            items+=("$page" "${#files[@]} key script(s)")
+        done < <(list_pages "$dir")
+
+        page=$(menu "Pages in $dir (select one to delete it):" "${items[@]}") || return 0
+
+        if [[ "$page" == "+" ]]; then
+            page=$(ask "Name of the new page:") || continue
+            output=$(create_page "$dir" "$page" 2>&1) || message "$output"
+        else
+            confirm "Permanently delete page \"$page\" and these files?
+
+$(ls -A "$dir/$page")" || continue
+            output=$(delete_page "$dir" "$page" 2>&1) || message "$output"
+        fi
+    done
+}
+
+main() {
+    local command_name choice
+
+    if [[ $EUID -eq 0 ]]; then
+        echo "Run this as your normal user, not as root." >&2
+        exit 1
+    fi
+    for command_name in whiptail sudo udevadm systemctl; do
+        if ! command -v "$command_name" >/dev/null 2>&1; then
+            echo "$command_name is required but not installed" >&2
+            exit 1
+        fi
+    done
+
+    while choice=$(menu "What do you want to do?" \
+        add "Add a device" \
+        manage "Start, stop or remove a device" \
+        pages "Create or delete pages"); do
+        case "$choice" in
+            add) add_device_menu ;;
+            manage) manage_device_menu ;;
+            pages) pages_menu ;;
+        esac
+    done
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main
+fi

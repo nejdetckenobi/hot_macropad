@@ -27,7 +27,9 @@ jobs:
           sudo apt-get install -y shellcheck
 
       - name: Run ShellCheck
-        run: shellcheck hot-macropad tests/test_config_dir.sh
+        run: shellcheck hot-macropad hot-macropad-config tests/*.sh
 
       - name: Run tests
-        run: bash tests/test_config_dir.sh
+        run: |
+          bash tests/test_config_dir.sh
+          bash tests/test_config_editor.sh
