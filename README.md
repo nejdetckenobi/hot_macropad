@@ -38,14 +38,12 @@ git clone https://github.com/nejdetckenobi/hot_macropad.git
 cd hot_macropad
 ```
 
-Install the script into your PATH:
+Install the dependencies and the scripts. The service expects `hot-macropad` in
+`/usr/bin`:
 
 ```
-mkdir -p ~/bin
-cp hot-macropad ~/bin/hot-macropad
-chmod +x ~/bin/hot-macropad
-cp hot-macropad-config ~/bin/hot-macropad-config
-chmod +x ~/bin/hot-macropad-config
+sudo apt install evtest whiptail
+sudo install -m 755 hot-macropad hot-macropad-config /usr/bin/
 ```
 
 Install the systemd user unit file:
@@ -55,6 +53,84 @@ mkdir -p ~/.config/systemd/user
 cp hot-macropad@.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
+
+---
+
+## Adding a Macropad
+
+The `hot-macropad-config` editor sets up everything a macropad needs. Use the
+arrow keys and Tab to move, Enter to choose and Esc to go back. Questions start
+on **No**, so move to **Yes** to continue.
+
+### 1. Get Access to Input Devices
+
+Your user has to be in the `input` group. Check it with:
+
+```
+id -nG
+```
+
+If `input` is not listed, add yourself, then log out and log in again:
+
+```
+sudo usermod -aG input "$USER"
+```
+
+> Note: Programs run by members of this group can read all input devices,
+> including your main keyboard.
+
+### 2. Add the Device
+
+Plug in the macropad and start the editor as your normal user, without `sudo`:
+
+```
+hot-macropad-config
+```
+
+1. Choose `add`.
+2. Choose your macropad from the list.
+3. Confirm that this is the macropad. **All keys of the chosen device stop
+   working as a normal keyboard**, so never choose your main keyboard.
+4. Type a short name, for example `editing`. Use only `a-z`, `0-9` and `_`.
+5. Check the udev rule and confirm it. Enter your password if `sudo` asks for it.
+
+The editor shows `"editing" is running.` when the macropad is ready. From now on
+its service starts when you plug it in and stops when you unplug it.
+
+Not sure which entry is your macropad? Close the editor, unplug the macropad and
+open the list again. The entry that is missing is the one you need.
+
+Some macropads show up as several devices. Volume knobs, for example, are often
+a separate "Consumer Control" device. Repeat the steps for it with another name;
+it gets its own service and config directory.
+
+### 3. Assign a Key
+
+1. Choose `pages`, then `device:editing`, then the `default` page.
+2. Choose `press` and press a key on the macropad within 15 seconds.
+3. Choose `edit`. The script opens in `$VISUAL` or `$EDITOR`. For example:
+
+   ```
+   #!/usr/bin/env bash
+   notify-send "Hot Macropad" "It works"
+   ```
+
+4. Save the script, close the editor and press the key again.
+
+The script runs when the key is released. `sync` and `lock` in the same menu
+switch the options described in
+[Writing a Key Script](#writing-a-key-script-example).
+
+### If Something Does Not Work
+
+* See what the service does while you press keys:
+
+  ```
+  journalctl --user -u hot-macropad@dev-input-macropad_editing.service -f
+  ```
+
+* To undo the setup, choose `manage`, the device and `remove`. Your scripts are
+  kept, and you can add the device again with the same name.
 
 ---
 
@@ -118,23 +194,9 @@ hot-macropad usb-ANOTHER-DEVICE-event-kbd default ~/.config/streaming_macropad
 
 ## systemd Usage After Installation
 
-### Interactive Configuration
+### What the Editor Sets Up
 
-Run the editor as your normal user, from a terminal:
-
-```
-hot-macropad-config
-```
-
-It needs `whiptail` and can:
-
-* Add a device: writes a udev rule that gives the macropad a persistent name,
-  creates its own config directory and starts its service
-* Start, stop or remove the devices it added
-* Create and delete pages
-* Edit key scripts: pick a key by pressing it, open its script in `$VISUAL` or
-  `$EDITOR`, and switch `sync` and `lock-insensitive` on or off
-
+[Adding a Macropad](#adding-a-macropad) shows how to use `hot-macropad-config`.
 For a device named `editing` it uses:
 
 * `/etc/udev/rules.d/99-hot-macropad-editing.rules`
@@ -142,22 +204,15 @@ For a device named `editing` it uses:
 * `hot-macropad@dev-input-macropad_editing.service`
 * `~/.config/hot_macropad/editing/`
 
-The service starts when the device is plugged in and stops when it is unplugged.
-
-Some macropads show up as several devices. Volume knobs, for example, are often
-a separate "Consumer Control" device. Add it under its own name; it gets its own
-service and config directory.
+`sudo` is used only for the udev steps. Services that were set up by hand are not
+listed in the editor and not changed, except that running services restart after
+a page is deleted.
 
 Devices added with version 0.4.0 do not follow plugging and unplugging yet.
 Remove them in the editor and add them again with the same name; their scripts
 are kept.
 
-The udev rule is shown before it is written, and `sudo` is used only for the
-udev steps. Removing a device keeps its config directory. Services that were
-set up by hand are not changed, except that running services restart after a
-page is deleted.
-
-The sections below describe the same setup without the editor.
+The sections below describe how to set up a service without the editor.
 
 ### Recommended Method (by-id)
 
