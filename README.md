@@ -1,256 +1,229 @@
 # Hot Macropad
 
-Hot Macropad is a user-level macropad daemon for Linux.
-It listens to input events from a macropad device and executes user-defined scripts per key, with optional page switching.
+Turn any spare keyboard or macropad into a set of shortcut keys on Linux. Each
+key runs a script of yours.
 
----
+* **Any script**: a key can run anything you can start from a shell.
+* **Pages**: give the same keys different jobs and switch between them.
+* **Several devices**: every macropad has its own keys and pages.
+* **Plug and play**: a macropad starts working when you plug it in.
+
+Hot Macropad runs as your normal user, in a systemd user service.
+
+## Contents
+
+* [Installation](#installation)
+* [Getting Started](#getting-started)
+* [Key Scripts](#key-scripts)
+* [Pages](#pages)
+* [Managing Devices](#managing-devices)
+* [Troubleshooting](#troubleshooting)
+* [Manual Setup](#manual-setup)
+* [Development](#development)
 
 ## Installation
 
-### Install via Deb Package
+### Debian and Ubuntu
 
-Install the downloaded `.deb` package:
+Download the `.deb` file from the
+[releases page](https://github.com/nejdetckenobi/hot_macropad/releases) and
+install it:
 
-```
-sudo dpkg -i hot-macropad_x.x.x_all.deb
-```
-
-If dependency errors occur:
-
-```
-sudo apt -f install
+```bash
+sudo apt install ./hot-macropad_x.x.x_all.deb
 ```
 
-This will:
+### From Source
 
-* Install the `hot-macropad` script to `/usr/bin/hot-macropad`
-* Install the `hot-macropad-config` editor to `/usr/bin/hot-macropad-config`
-* Install the systemd **user** unit template
+You need systemd, `evtest` and `whiptail`.
 
----
-
-### Manual Installation (from Source)
-
-Clone the repository:
-
-```
+```bash
 git clone https://github.com/nejdetckenobi/hot_macropad.git
 cd hot_macropad
-```
-
-Install the dependencies and the scripts. The service expects `hot-macropad` in
-`/usr/bin`:
-
-```
-sudo apt install evtest whiptail
 sudo install -m 755 hot-macropad hot-macropad-config /usr/bin/
-```
-
-Install the systemd user unit file:
-
-```
 mkdir -p ~/.config/systemd/user
 cp hot-macropad@.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
 
----
-
-## Adding a Macropad
-
-The `hot-macropad-config` editor sets up everything a macropad needs. Use the
-arrow keys and Tab to move, Enter to choose and Esc to go back. Questions start
-on **No**, so move to **Yes** to continue.
+## Getting Started
 
 ### 1. Get Access to Input Devices
 
-Your user has to be in the `input` group. Check it with:
+Your user has to be in the `input` group:
 
-```
-id -nG
-```
-
-If `input` is not listed, add yourself, then log out and log in again:
-
-```
+```bash
 sudo usermod -aG input "$USER"
 ```
 
-> Note: Programs run by members of this group can read all input devices,
-> including your main keyboard.
+Log out and log in again. `id -nG` should now list `input`.
 
-### 2. Add the Device
+> Programs run by members of this group can read all input devices, including
+> your main keyboard.
 
-Plug in the macropad and start the editor as your normal user, without `sudo`:
+### 2. Add Your Macropad
 
-```
+Plug in the macropad and start the editor, without `sudo`:
+
+```bash
 hot-macropad-config
 ```
 
-1. Choose `add`.
-2. Choose your macropad from the list.
-3. Confirm that this is the macropad. **All keys of the chosen device stop
-   working as a normal keyboard**, so never choose your main keyboard.
-4. Type a short name, for example `editing`. Use only `a-z`, `0-9` and `_`.
-5. Check the udev rule and confirm it. Enter your password if `sudo` asks for it.
+Move with the arrow keys and Tab, choose with Enter and go back with Esc.
 
-The editor shows `"editing" is running.` when the macropad is ready. From now on
-its service starts when you plug it in and stops when you unplug it.
+1. Choose `add`, then your macropad.
+2. Confirm that it is the macropad. **All its keys stop working as a normal
+   keyboard, so never choose your main keyboard.**
+3. Type a short name, for example `editing`.
+4. Check the udev rule and confirm it. It gives the macropad a fixed name, and
+   writing it needs your `sudo` password.
 
-Not sure which entry is your macropad? Close the editor, unplug the macropad and
-open the list again. The entry that is missing is the one you need.
+When you see `"editing" is running.`, the macropad is ready.
 
-Some macropads show up as several devices. Volume knobs, for example, are often
-a separate "Consumer Control" device. Repeat the steps for it with another name;
-it gets its own service and config directory.
+**Which entry is my macropad?** Unplug it and open the list again. The entry that
+is missing is the one you need.
+
+**My macropad has a volume knob.** Knobs are often listed as a separate "Consumer
+Control" device. Add it the same way, with another name.
 
 ### 3. Assign a Key
 
-1. Choose `pages`, then `device:editing`, then the `default` page.
-2. Choose `press` and press a key on the macropad within 15 seconds.
-3. Choose `edit`. The script opens in `$VISUAL` or `$EDITOR`. For example:
+1. In the editor, choose `pages`, then `device:editing`, then `default`.
+2. Choose `press` and press a key on the macropad.
+3. Choose `edit` and write a script:
 
-   ```
+   ```bash
    #!/usr/bin/env bash
    notify-send "Hot Macropad" "It works"
    ```
 
-4. Save the script, close the editor and press the key again.
+4. Save it, close your text editor and press the key again.
 
-The script runs when the key is released. `sync` and `lock` in the same menu
-switch the options described in
-[Writing a Key Script](#writing-a-key-script-example).
+The editor uses `$VISUAL` or `$EDITOR` to open scripts.
 
-### If Something Does Not Work
+## Key Scripts
 
-* See what the service does while you press keys:
-
-  ```
-  journalctl --user -u hot-macropad@dev-input-macropad_editing.service -f
-  ```
-
-* To undo the setup, choose `manage`, the device and `remove`. Your scripts are
-  kept, and you can add the device again with the same name.
-
----
-
-## Config Directory Structure
-
-Default config directory:
+You can also manage scripts without the editor. They are plain files:
 
 ```
 ~/.config/hot_macropad/
+└─ editing/              the device
+   ├─ default/           the page that is active at start
+   │  ├─ KEY_A.sh
+   │  ├─ KEY_A.config    options for KEY_A (optional)
+   │  └─ KEY_F13.sh
+   └─ video/             another page
+      └─ KEY_A.sh
 ```
 
-Example layout:
+* A script is named after its key and must be executable.
+* It runs when the key is **released**.
+* Changes work right away. You do not have to restart anything.
 
+### Options
+
+By default, a script runs in the background and does not run while the screen is
+locked. Change this with `sync` and `lock` in the editor, or write one option per
+line in the `.config` file of the key:
+
+| Option             | Effect                                                              |
+|--------------------|---------------------------------------------------------------------|
+| `sync`             | Wait until the script ends. The script can [switch pages](#pages).  |
+| `lock-insensitive` | Also run the script while the screen is locked.                     |
+
+While a `sync` script runs, other keys wait.
+
+## Pages
+
+A page is a set of key scripts. Only one page is active at a time, and a macropad
+always starts on `default`.
+
+To switch pages, give a key the `sync` option and let its script print `PAGE=`
+and the name of the page:
+
+```bash
+#!/usr/bin/env bash
+echo "PAGE=video"
 ```
-~/.config/hot_macropad/
- ├─ default/
- │   ├─ KEY_A.sh
- │   ├─ KEY_A.config
- │   ├─ KEY_B.sh
- │   └─ KEY_F13.sh
- ├─ page1/
- └─ page2/
+
+This must be the only output of the script, including error messages. Remember to
+add a key on the new page that leads back to `default`.
+
+Create and delete pages in the editor, under `pages`. Deleting a page restarts all
+running Hot Macropad services, so every macropad goes back to its start page.
+
+## Managing Devices
+
+In the editor, choose `manage` and a device:
+
+* `stop` keeps the device but stops its service until you choose `start`.
+* `remove` deletes the service and the udev rule. Your scripts are kept, and you
+  can add the device again with the same name.
+
+The service follows the device: it starts when you plug it in and stops when you
+unplug it.
+
+> Devices added with version 0.4.0 do not do this yet. Remove them and add them
+> again with the same name.
+
+The editor lists only the devices it added. For a device named `editing`, it uses:
+
+| What            | Where                                               |
+|-----------------|-----------------------------------------------------|
+| Scripts         | `~/.config/hot_macropad/editing/`                   |
+| Service         | `hot-macropad@dev-input-macropad_editing.service`   |
+| Device name     | `/dev/input/macropad_editing`                       |
+| udev rule       | `/etc/udev/rules.d/99-hot-macropad-editing.rules`   |
+
+## Troubleshooting
+
+Watch the log while you press a key:
+
+```bash
+journalctl --user -u hot-macropad@dev-input-macropad_editing.service -f
 ```
 
-Create the default page:
+| Log                                  | Meaning                                                     |
+|--------------------------------------|-------------------------------------------------------------|
+| `[RUN] default/KEY_A`                | The script was started.                                     |
+| `[WARN] ... script not found`        | The active page has no script for this key.                 |
+| `[WARN] ... is not executable`       | Run `chmod +x` on the script.                               |
+| `[SKIP] ... (screen locked)`         | Add the `lock-insensitive` option to run it anyway.         |
+| `[ERROR] ... exited with status 1`   | A `sync` script failed. Its output is in the log.           |
+| `[PAGE] requested page not found`    | The script asked for a page that does not exist.            |
+| Nothing                              | The key may belong to another device, such as a knob.       |
 
-```
-mkdir -p ~/.config/hot_macropad/default
-```
+If the editor says that the device is not readable, check the
+[`input` group](#1-get-access-to-input-devices).
 
-Rules:
+## Manual Setup
 
-* One script per key
-* Script name must match the key code (e.g. `KEY_A.sh`)
-* Scripts must be executable
-* Optional per-key settings go in a file with the same key name and a `.config`
-  suffix (e.g. `KEY_A.config`), with one option per line
+You do not need this section if you use the editor.
 
----
-
-## Command-line Usage
+### Run the Daemon Directly
 
 ```
 hot-macropad DEVICE [default_page] [config_dir]
 ```
 
-* `DEVICE` is an absolute input device path, a path-based systemd instance, or
-  a device name under `/dev/input/by-id/`.
-* `default_page` is optional and defaults to `default`.
-* `config_dir` is optional and defaults to
-  `$XDG_CONFIG_HOME/hot_macropad`, or `~/.config/hot_macropad` when
-  `XDG_CONFIG_HOME` is not set.
+* `DEVICE` is an absolute path or a name from `/dev/input/by-id/`.
+* `default_page` is the page that is active at start. It defaults to `default`.
+* `config_dir` holds the pages. It defaults to `~/.config/hot_macropad`, or
+  `$XDG_CONFIG_HOME/hot_macropad` if that variable is set.
 
-To start another macropad with a different configuration directory:
+### Run It as a Service
 
-```
-hot-macropad usb-ANOTHER-DEVICE-event-kbd default ~/.config/streaming_macropad
-```
+If your device has an entry in `/dev/input/by-id/`, use its name. This service
+uses the pages directly in `~/.config/hot_macropad/`:
 
----
-
-## systemd Usage After Installation
-
-### What the Editor Sets Up
-
-[Adding a Macropad](#adding-a-macropad) shows how to use `hot-macropad-config`.
-For a device named `editing` it uses:
-
-* `/etc/udev/rules.d/99-hot-macropad-editing.rules`
-* `/dev/input/macropad_editing`
-* `hot-macropad@dev-input-macropad_editing.service`
-* `~/.config/hot_macropad/editing/`
-
-`sudo` is used only for the udev steps. Services that were set up by hand are not
-listed in the editor and not changed, except that running services restart after
-a page is deleted.
-
-Devices added with version 0.4.0 do not follow plugging and unplugging yet.
-Remove them in the editor and add them again with the same name; their scripts
-are kept.
-
-The sections below describe how to set up a service without the editor.
-
-### Recommended Method (by-id)
-
-List available input devices:
-
-```
-ls /dev/input/by-id/
+```bash
+mkdir -p ~/.config/hot_macropad/default
+systemctl --user enable --now hot-macropad@usb-MYDEVICE-event-kbd.service
 ```
 
-Example device name:
-
-```
-usb-MYINPUTDEVICE-event-kbd
-```
-
-Enable and start the service (the plain instance name is retained for
-compatibility with `/dev/input/by-id/` entries):
-
-```
-systemctl --user enable hot-macropad@usb-MYINPUTDEVICE-event-kbd.service
-systemctl --user start  hot-macropad@usb-MYINPUTDEVICE-event-kbd.service
-```
-
-View logs:
-
-```
-journalctl --user -u hot-macropad@usb-MYINPUTDEVICE-event-kbd.service -f
-```
-
-### Use a Different Config Directory with systemd
-
-Create an instance-specific override:
-
-```
-systemctl --user edit hot-macropad@usb-MYINPUTDEVICE-event-kbd.service
-```
-
-Add:
+To use another config directory, run
+`systemctl --user edit hot-macropad@usb-MYDEVICE-event-kbd.service` and add the
+lines below. The empty `ExecStart=` is required.
 
 ```ini
 [Service]
@@ -258,143 +231,50 @@ ExecStart=
 ExecStart=/usr/bin/hot-macropad %i default %h/.config/streaming_macropad
 ```
 
-Then restart that instance:
+Then restart the service.
 
-```
-systemctl --user daemon-reload
-systemctl --user restart hot-macropad@usb-MYINPUTDEVICE-event-kbd.service
-```
+### Devices Without a by-id Entry
 
-Each device instance can use its own config directory this way. The empty
-`ExecStart=` line is required to clear the command inherited from the unit
-template.
+Bluetooth devices often have no entry there, and `eventX` numbers can change
+after a reboot. Give the device a fixed name with a udev rule.
 
----
+1. Find its vendor ID, product ID and name:
 
-## Writing a Key Script (Example)
+   ```bash
+   udevadm info --attribute-walk --name=/dev/input/event12
+   ```
 
-Example: show a desktop notification when `KEY_A` is released.
+2. Create `/etc/udev/rules.d/99-my-macropad.rules`:
 
-File:
+   ```udev
+   SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", ATTRS{id/vendor}=="1234", ATTRS{id/product}=="5678", ATTRS{name}=="My Macropad", SYMLINK+="input/my_macropad"
+   ```
 
-```
-~/.config/hot_macropad/default/KEY_A.sh
-```
+   If you have two identical devices, also match their serial number with
+   `ATTRS{uniq}`.
 
-Contents:
+3. Load the rule and start the service:
 
-```
-#!/usr/bin/env bash
-notify-send "Hot Macropad" "KEY_A pressed"
-```
+   ```bash
+   sudo udevadm control --reload
+   sudo udevadm trigger
+   systemctl --user enable --now hot-macropad@dev-input-my_macropad.service
+   ```
 
-Make it executable:
+The service name is the device path as printed by
+`systemd-escape --path /dev/input/my_macropad`.
 
-```
-chmod +x ~/.config/hot_macropad/default/KEY_A.sh
-```
+## Development
 
-To run this script synchronously and allow it to run while the screen is locked,
-create `~/.config/hot_macropad/default/KEY_A.config` with:
-
-```
-sync
-lock-insensitive
-```
-
-Supported options:
-
-* `sync`: wait for the script to finish and process its output. Only synchronous
-  scripts can switch pages with `PAGE=...`.
-* `lock-insensitive`: allow the script to run while the screen is locked.
-
-If the config file does not exist, the script runs asynchronously and is
-skipped while the screen is locked.
-
----
-
-## Devices Without a by-id Entry
-
-Some devices may not appear under `/dev/input/by-id/`
-(common with certain Bluetooth or virtual devices).
-
-Because `eventX` numbers may change between reboots, create a persistent,
-uniquely named device alias with a udev rule instead of relying on a specific
-`eventX` path. Use a different alias for every macropad.
-
-### Create a Persistent udev Alias
-
-First, identify the current event device and inspect its attributes:
-
-```
-udevadm info --attribute-walk --name=/dev/input/event12
-```
-
-Find attributes that uniquely identify the device, such as `id/vendor` and
-`id/product`. Then create `/etc/udev/rules.d/99-hot-macropad.rules`. In this
-example, `editing-pad` is the custom name chosen for the device:
-
-```udev
-SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="1234", ATTRS{id/product}=="5678", ENV{ID_INPUT_KEYBOARD}=="1", SYMLINK+="input/editing-pad"
-```
-
-Replace `1234` and `5678` with the values reported for your device. If more
-than one connected device has the same vendor and product IDs, add its serial
-number to the same rule to distinguish it. The serial number is the `uniq`
-attribute, because udev requires all `ATTRS` in one rule to come from the same
-parent device:
-
-```udev
-SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="1234", ATTRS{id/product}=="5678", ATTRS{uniq}=="DEVICE_SERIAL_NUMBER", ENV{ID_INPUT_KEYBOARD}=="1", SYMLINK+="input/editing-pad"
-```
-
-Additional devices can have their own rules and names, for example
-`input/streaming-pad`.
-
-Reload the rules and reconnect the device:
-
-```
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-```
-
-Verify that the alias exists:
-
-```
-ls -l /dev/input/editing-pad
-```
-
-### Use the Alias in the Service
-
-Convert the full alias path to a systemd instance name:
-
-```
-systemd-escape --path /dev/input/editing-pad
-```
-
-This prints `dev-input-editing\x2dpad`. Use that value to enable and start the
-service:
+Run the checks before you send a change. The tests need no device and no root
+access:
 
 ```bash
-systemctl --user enable --now 'hot-macropad@dev-input-editing\x2dpad.service'
+shellcheck hot-macropad hot-macropad-config tests/*.sh
+bash tests/test_config_dir.sh
+bash tests/test_config_editor.sh
 ```
 
-Repeat these steps with a unique alias and service instance for each device.
-
-### Direct eventX Fallback
-
-For temporary use or troubleshooting, an `eventX` path can also be converted
-to a service instance:
-
-```
-systemd-escape --path /dev/input/event12
-systemctl --user start hot-macropad@dev-input-event12.service
-```
-
-> Note: `eventX` numbers may change between reboots.
-> Prefer `/dev/input/by-id/` or a persistent udev alias for normal use.
-
-
-## Versioning
-Git tags and Debian package versions are identical.
-Every released .deb corresponds to a Git tag with the exact same version string.
+The version is set in the `VERSION` file. Every release has a Git tag with exactly
+the same version. See [CHANGELOG.md](CHANGELOG.md) for the changes and
+[LICENSE](LICENSE) for the license.
