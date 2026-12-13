@@ -24,7 +24,6 @@ sudo apt -f install
 This will:
 
 * Install the `hot-macropad` script to `/usr/bin/hot-macropad`
-* Install the `hot-macropad-setup` helper to `/usr/bin/hot-macropad-setup`
 * Install the systemd **user** unit template
 
 ---
@@ -44,8 +43,6 @@ Install the script into your PATH:
 mkdir -p ~/bin
 cp hot-macropad ~/bin/hot-macropad
 chmod +x ~/bin/hot-macropad
-cp hot-macropad-setup ~/bin/hot-macropad-setup
-chmod +x ~/bin/hot-macropad-setup
 ```
 
 Install the systemd user unit file:
@@ -117,25 +114,6 @@ hot-macropad usb-ANOTHER-DEVICE-event-kbd default ~/.config/streaming_macropad
 ---
 
 ## systemd Usage After Installation
-
-### Interactive Setup with percol
-
-Run the setup helper from a terminal:
-
-```
-hot-macropad-setup
-```
-
-The helper lists entries from `/dev/input/by-id/` in `percol`. After a device
-is selected, it:
-
-* Creates `~/.config/hot_macropad/DEVICE_NAME/default/`
-* Writes an instance-specific systemd override under
-  `~/.config/systemd/user/`
-* Reloads the user systemd manager
-* Enables and starts the selected device instance
-
-Each selected device gets an independent config directory.
 
 ### Recommended Method (by-id)
 

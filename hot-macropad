@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 
 # evdev-like macropad event reader with script-driven page switching
-# Usage: ./script.sh DEVICE [default_page]
+# Usage: ./script.sh DEVICE [default_page] [config_dir]
 
 set -euo pipefail
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-    echo "Usage: $0 DEVICE [default_page]"
+if [[ $# -lt 1 || $# -gt 3 ]]; then
+    echo "Usage: $0 DEVICE [default_page] [config_dir]"
     exit 1
 fi
 
