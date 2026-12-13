@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 - 2026-12-13
+
+- Added key script editing to `hot-macropad-config`: pick a key by pressing it,
+  edit or delete its script, and switch its options.
+- Added support for separate "Consumer Control" devices, such as volume knobs.
+- Services of devices added with the editor now start when the device is plugged
+  in and stop when it is unplugged. Devices added with 0.4.0 have to be removed
+  and added again for this.
+
 ## 0.4.0 - 2026-12-13
 
 - Added `hot-macropad-config`, an interactive editor that adds devices with a

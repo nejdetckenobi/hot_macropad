@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Interactive editor for macropad devices (udev rule + service) and pages.
+# Interactive editor for macropad devices (udev rule + service), pages and keys.
 # Usage: hot-macropad-config
 
 set -euo pipefail
@@ -23,17 +23,29 @@ drop_in_dir() { echo "$UNIT_DIR/$(unit_name "$1").d"; }
 
 device_attr() { cat "$SYS_INPUT/$1/device/$2"; }
 
-# shortcut: keyboards only, extend when Consumer Control devices are supported
-list_keyboards() {
-    local path event
+# Keyboards, plus the separate key devices (such as "Consumer Control" for
+# volume knobs) that USB and Bluetooth devices have. Built-in buttons and mice
+# are left out.
+list_key_devices() {
+    local path event properties
 
     for path in "$SYS_INPUT"/event*; do
         event="${path##*/}"
-        if udevadm info -q property -n "$DEV_INPUT/$event" |
-            grep -x 'ID_INPUT_KEYBOARD=1' >/dev/null; then
+        properties=$(udevadm info -q property -n "$DEV_INPUT/$event")
+        if [[ "$(device_kind "$properties")" == keyboard ]] ||
+            [[ "$(device_kind "$properties")" == keys &&
+                "$(device_attr "$event" id/bustype)" =~ ^000[35]$ ]]; then
             echo "$event"
         fi
     done
+}
+
+device_kind() {
+    if grep -Fxq 'ID_INPUT_KEYBOARD=1' <<<"$1"; then
+        echo keyboard
+    elif grep -Fxq 'ID_INPUT_KEY=1' <<<"$1" && ! grep -Fxq 'ID_INPUT_MOUSE=1' <<<"$1"; then
+        echo keys
+    fi
 }
 
 # Device names come from the hardware and end up in a root-owned rule file.
@@ -44,22 +56,29 @@ udev_match() {
 }
 
 device_identity() {
-    printf 'ATTRS{id/vendor}=="%s", ATTRS{id/product}=="%s", ATTRS{name}=="%s"' \
+    local kind='ENV{ID_INPUT_KEYBOARD}=="1"'
+
+    if [[ "$(device_kind "$(udevadm info -q property -n "$DEV_INPUT/$1")")" == keys ]]; then
+        kind='ENV{ID_INPUT_KEY}=="1", ENV{ID_INPUT_KEYBOARD}!="1", ENV{ID_INPUT_MOUSE}!="1"'
+    fi
+    printf '%s, ATTRS{id/vendor}=="%s", ATTRS{id/product}=="%s", ATTRS{name}=="%s"' \
+        "$kind" \
         "$(udev_match "$(device_attr "$1" id/vendor)")" \
         "$(udev_match "$(device_attr "$1" id/product)")" \
         "$(udev_match "$(device_attr "$1" name)")"
 }
 
+# The systemd tag lets the service follow the device, see install_service.
 build_rule() {
     local event="$1" alias="$2"
     local uniq
 
     uniq=$(udev_match "$(device_attr "$event" uniq)")
-    printf 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", %s%s, SYMLINK+="input/macropad_%s"\n' \
+    printf 'SUBSYSTEM=="input", KERNEL=="event*", %s%s, TAG+="systemd", SYMLINK+="input/macropad_%s"\n' \
         "$(device_identity "$event")" "${uniq:+, ATTRS{uniq\}==\"$uniq\"}" "$alias"
 }
 
-# Success when a rule for this device would also match another keyboard.
+# Success when a rule for this device would also match another one.
 is_ambiguous() {
     local event="$1"
     local uniq other
@@ -69,7 +88,7 @@ is_ambiguous() {
         [[ "$other" == "$event" ]] && continue
         [[ "$(device_identity "$other")" == "$(device_identity "$event")" ]] || continue
         [[ -z "$uniq" || "$(device_attr "$other" uniq)" == "$uniq" ]] && return 0
-    done < <(list_keyboards)
+    done < <(list_key_devices)
 
     return 1
 }
@@ -139,16 +158,26 @@ install_rule() {
     return 1
 }
 
+# The service is bound to the device: it starts when the device is plugged in
+# and stops when it is unplugged.
 install_service() {
     local alias="$1"
-    local dir
+    local dir device="dev-input-macropad_$1.device"
 
     dir=$(drop_in_dir "$alias")
     mkdir -p "$CONFIG_ROOT/$alias/default" "$dir" || return 1
     printf '%s\n' \
+        '[Unit]' \
+        "BindsTo=$device" \
+        "After=$device" \
+        '' \
         '[Service]' \
         'ExecStart=' \
         "ExecStart=/usr/bin/hot-macropad %i default \"%E/hot_macropad/$alias\"" \
+        '' \
+        '[Install]' \
+        'WantedBy=' \
+        "WantedBy=$device" \
         >"$dir/$DROP_IN_NAME" || return 1
 
     systemctl --user daemon-reload &&
@@ -228,11 +257,83 @@ delete_page() {
     systemctl --user try-restart 'hot-macropad@*.service'
 }
 
+# --- Keys ------------------------------------------------------------------
+
+is_key_name() {
+    local LC_ALL=C
+    [[ "$1" =~ ^KEY_[A-Z0-9_]+$ ]]
+}
+
+list_keys() {
+    local path key
+
+    for path in "$1"/KEY_*.sh; do
+        key=$(basename "$path" .sh)
+        if is_key_name "$key"; then echo "$key"; fi
+    done
+}
+
+# Print the name of the next key released on the device. The daemon holds the
+# device exclusively, so its service is paused. Runs in a subshell, so the trap
+# restarts the service on every way out.
+read_key() (
+    unit=$(unit_name "$1")
+    evtest_pid=""
+
+    if systemctl --user is-active --quiet "$unit"; then
+        trap 'systemctl --user start "$unit"' EXIT
+        systemctl --user stop "$unit"
+    fi
+
+    exec 3< <(exec stdbuf -oL evtest --grab "$DEV_INPUT/macropad_$1" 2>&1)
+    evtest_pid=$!
+    key=""
+    while [[ -z "$key" ]] && read -r -t 15 line <&3; do
+        key=$(sed -n 's/.*(EV_KEY), code [0-9]* (\(KEY_[A-Z0-9_]*\)), value 0$/\1/p' <<<"$line")
+    done
+    kill "$evtest_pid" 2>/dev/null || true
+    wait "$evtest_pid" 2>/dev/null || true
+
+    [[ -n "$key" ]] && echo "$key"
+)
+
+has_option() { [[ -f "$1" ]] && grep -Fxq -- "$2" "$1"; }
+
+# Options are whole lines in KEY.config. Other lines are kept.
+toggle_option() {
+    local file="$1" option="$2"
+    local lines=""
+
+    if has_option "$file" "$option"; then
+        lines=$(grep -Fxv -- "$option" "$file" || true)
+    else
+        if [[ -f "$file" ]]; then lines=$(cat "$file"); fi
+        lines+="${lines:+$'\n'}$option"
+    fi
+
+    if [[ -n "$lines" ]]; then
+        printf '%s\n' "$lines" >"$file"
+    else
+        rm -f "$file"
+    fi
+}
+
+edit_script() {
+    local script="$1"
+    local editor
+
+    read -ra editor <<<"${VISUAL:-${EDITOR:-sensible-editor}}"
+    [[ -e "$script" ]] || printf '#!/usr/bin/env bash\n\n' >"$script" || return 1
+    # The daemon only runs executable scripts.
+    chmod +x "$script" || return 1
+    "${editor[@]}" "$script"
+}
+
 # --- Menus -----------------------------------------------------------------
 
 ui() { whiptail --title "Hot Macropad" "$@" 3>&1 1>&2 2>&3; }
 message() { ui --msgbox -- "$1" 18 76 || true; }
-confirm() { ui --defaultno --yesno -- "$1" 18 76; }
+confirm() { ui --defaultno --yesno -- "$1" 22 76; }
 ask() { ui --inputbox -- "$1" 10 76; }
 menu() {
     local text="$1"
@@ -254,9 +355,9 @@ add_device_menu() {
     while read -r event; do
         name=$(device_attr "$event" name)
         items+=("$event" "${name:0:50}")
-    done < <(list_keyboards)
+    done < <(list_key_devices)
     if [[ ${#items[@]} -eq 0 ]]; then
-        message "No keyboard-like input device found."
+        message "No input device with keys found."
         return
     fi
 
@@ -270,7 +371,7 @@ add_device_menu() {
         message "\"$name\" is already used by a Hot Macropad service."
         return
     elif is_ambiguous "$event"; then
-        message "Another connected keyboard has the same name and IDs as \"$name\". A udev rule cannot tell them apart."
+        message "Another connected device has the same name and IDs as \"$name\". A udev rule cannot tell them apart."
         return
     fi
 
@@ -321,13 +422,16 @@ manage_device_menu() {
     alias=$(menu "Select a device:" "${items[@]}") || return 0
     unit=$(unit_name "$alias")
     action=$(menu "$alias" \
-        start "Start now and at login" \
-        stop "Stop now and at login" \
+        start "Start now and whenever it is plugged in" \
+        stop "Stop and do not start again" \
         remove "Remove the service and the udev rule") || return 0
 
     case "$action" in
         start)
-            if ! output=$(systemctl --user enable --now "$unit" 2>&1) || ! is_running "$alias"; then
+            if [[ ! -e "$DEV_INPUT/macropad_$alias" ]]; then
+                output=$(systemctl --user enable "$unit" 2>&1) || true
+                message "\"$alias\" is not connected. It starts when you plug it in. $output"
+            elif ! output=$(systemctl --user enable --now "$unit" 2>&1) || ! is_running "$alias"; then
                 message "\"$alias\" is not running. $output
 
 See: journalctl --user -u $unit"
@@ -362,21 +466,95 @@ pages_menu() {
     while true; do
         items=("+" "Create a page")
         while read -r page; do
-            files=("$dir/$page"/*.sh)
+            files=("$dir/$page"/KEY_*.sh)
             items+=("$page" "${#files[@]} key script(s)")
         done < <(list_pages "$dir")
 
-        page=$(menu "Pages in $dir (select one to delete it):" "${items[@]}") || return 0
+        page=$(menu "Pages in $dir:" "${items[@]}") || return 0
 
         if [[ "$page" == "+" ]]; then
             page=$(ask "Name of the new page:") || continue
             output=$(create_page "$dir" "$page" 2>&1) || message "$output"
         else
-            confirm "Permanently delete page \"$page\" and these files?
-
-$(ls -A "$dir/$page")" || continue
-            output=$(delete_page "$dir" "$page" 2>&1) || message "$output"
+            page_menu "$dir" "$page"
         fi
+    done
+}
+
+page_menu() {
+    local dir="$1" page="$2"
+    local path="$dir/$page" alias="${dir##*/}"
+    local items key output
+
+    while true; do
+        items=()
+        if [[ "$dir" != "$CONFIG_ROOT" && -e "$DEV_INPUT/macropad_$alias" ]]; then
+            items+=(press "Add or edit a key by pressing it")
+        fi
+        items+=(name "Add or edit a key by its name")
+        while read -r key; do
+            items+=("$key" "Edit, set options or delete")
+        done < <(list_keys "$path")
+        if [[ "$page" != default ]]; then items+=(delete "Delete this page"); fi
+
+        key=$(menu "Page \"$page\":" "${items[@]}") || return 0
+
+        case "$key" in
+            press)
+                clear
+                echo "Press a key on \"$alias\" (15 seconds)..."
+                if ! key=$(read_key "$alias"); then
+                    message "No key was pressed."
+                    continue
+                fi
+                ;;
+            name)
+                key=$(ask "Key name, for example KEY_A:") || continue
+                if ! is_key_name "$key"; then
+                    message "Key names look like KEY_A or KEY_VOLUMEUP."
+                    continue
+                fi
+                ;;
+            delete)
+                confirm "Permanently delete page \"$page\" and these files?
+
+$(ls -AC -T 0 -w 70 "$path")" || continue
+                output=$(delete_page "$dir" "$page" 2>&1) || message "$output"
+                return
+                ;;
+        esac
+        key_menu "$path" "$key"
+    done
+}
+
+key_menu() {
+    local script="$1/$2.sh" config="$1/$2.config" key="$2"
+    local action sync locked
+
+    while true; do
+        sync=off locked=off
+        if has_option "$config" sync; then sync=on; fi
+        if has_option "$config" lock-insensitive; then locked=on; fi
+
+        action=$(menu "$key" \
+            edit "Open the script in your editor" \
+            sync "Wait for the script, allows PAGE=... (now $sync)" \
+            lock "Also run while the screen is locked (now $locked)" \
+            delete "Delete the script and its options") || return 0
+
+        case "$action" in
+            edit)
+                clear
+                edit_script "$script" || message "The editor failed for $script."
+                ;;
+            sync) toggle_option "$config" sync ;;
+            lock) toggle_option "$config" lock-insensitive ;;
+            delete)
+                confirm "Permanently delete $script and its options?" || continue
+                rm -f "$script" "$config"
+                return
+                ;;
+        esac
     done
 }
 
@@ -387,7 +565,7 @@ main() {
         echo "Run this as your normal user, not as root." >&2
         exit 1
     fi
-    for command_name in whiptail sudo udevadm systemctl; do
+    for command_name in whiptail sudo udevadm systemctl evtest; do
         if ! command -v "$command_name" >/dev/null 2>&1; then
             echo "$command_name is required but not installed" >&2
             exit 1
@@ -397,7 +575,7 @@ main() {
     while choice=$(menu "What do you want to do?" \
         add "Add a device" \
         manage "Start, stop or remove a device" \
-        pages "Create or delete pages"); do
+        pages "Edit pages and key scripts"); do
         case "$choice" in
             add) add_device_menu ;;
             manage) manage_device_menu ;;

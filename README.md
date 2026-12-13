@@ -132,6 +132,8 @@ It needs `whiptail` and can:
   creates its own config directory and starts its service
 * Start, stop or remove the devices it added
 * Create and delete pages
+* Edit key scripts: pick a key by pressing it, open its script in `$VISUAL` or
+  `$EDITOR`, and switch `sync` and `lock-insensitive` on or off
 
 For a device named `editing` it uses:
 
@@ -139,6 +141,16 @@ For a device named `editing` it uses:
 * `/dev/input/macropad_editing`
 * `hot-macropad@dev-input-macropad_editing.service`
 * `~/.config/hot_macropad/editing/`
+
+The service starts when the device is plugged in and stops when it is unplugged.
+
+Some macropads show up as several devices. Volume knobs, for example, are often
+a separate "Consumer Control" device. Add it under its own name; it gets its own
+service and config directory.
+
+Devices added with version 0.4.0 do not follow plugging and unplugging yet.
+Remove them in the editor and add them again with the same name; their scripts
+are kept.
 
 The udev rule is shown before it is written, and `sudo` is used only for the
 udev steps. Removing a device keeps its config directory. Services that were
