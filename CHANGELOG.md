@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 - 2026-12-14
+
+- Fixed services of devices added with the editor not starting at login when the
+  device was already plugged in.
+
 ## 0.6.0 - 2026-12-14
 
 - Added `hot-macropad-config-gui`, the same editor with `zenity` dialogs.

@@ -1,6 +1,9 @@
 [Unit]
 Description=Hot Macropad Service for %i
 After=graphical.target
+# At login systemd isolates default.target, which would cancel the start of a
+# service that is wanted only by its already plugged in device.
+IgnoreOnIsolate=yes
 
 [Service]
 Type=simple

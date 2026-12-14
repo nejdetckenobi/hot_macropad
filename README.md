@@ -166,8 +166,8 @@ In the editor, choose `manage` and a device:
 * `remove` deletes the service and the udev rule. Your scripts are kept, and you
   can add the device again with the same name.
 
-The service follows the device: it starts when you plug it in and stops when you
-unplug it.
+The service follows the device: it starts when you plug it in, or when you log
+in with it already plugged in, and stops when you unplug it.
 
 > Devices added with version 0.4.0 do not do this yet. Remove them and add them
 > again with the same name.

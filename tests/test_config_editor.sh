@@ -146,6 +146,8 @@ for line in BindsTo WantedBy; do
     grep -Fxq "$line=dev-input-macropad_pad.device" "$drop_in" ||
         fail "service does not follow the device: $(cat "$drop_in")"
 done
+grep -Fxq 'IgnoreOnIsolate=yes' "$repo/hot-macropad@.service" ||
+    fail "service does not start at login with the device plugged in"
 grep -Fxq -- '--user enable --now hot-macropad@dev-input-macropad_pad.service' "$tmp/systemctl.log" ||
     fail "service was not enabled"
 [[ "$(list_devices)" == pad ]] || fail "device is not listed"
