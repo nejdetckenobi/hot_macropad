@@ -35,12 +35,13 @@ sudo apt install ./hot-macropad_x.x.x_all.deb
 
 ### From Source
 
-You need systemd, `evtest` and `whiptail`.
+You need systemd, `evtest` and `whiptail`. `zenity` is needed only for the
+graphical editor.
 
 ```bash
 git clone https://github.com/nejdetckenobi/hot_macropad.git
 cd hot_macropad
-sudo install -m 755 hot-macropad hot-macropad-config /usr/bin/
+sudo install -m 755 hot-macropad hot-macropad-config hot-macropad-config-gui /usr/bin/
 mkdir -p ~/.config/systemd/user
 cp hot-macropad@.service ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -71,6 +72,9 @@ hot-macropad-config
 
 Move with the arrow keys and Tab, choose with Enter and go back with Esc.
 
+If you prefer windows over the terminal, run `hot-macropad-config-gui` instead. It
+has the same menus and needs `zenity`.
+
 1. Choose `add`, then your macropad.
 2. Confirm that it is the macropad. **All its keys stop working as a normal
    keyboard, so never choose your main keyboard.**
@@ -99,7 +103,9 @@ Control" device. Add it the same way, with another name.
 
 4. Save it, close your text editor and press the key again.
 
-The editor uses `$VISUAL` or `$EDITOR` to open scripts.
+The terminal editor uses `$VISUAL` or `$EDITOR` to open scripts.
+`hot-macropad-config-gui` opens them in its own simple text window: OK saves,
+Cancel discards.
 
 ## Key Scripts
 
@@ -270,9 +276,10 @@ Run the checks before you send a change. The tests need no device and no root
 access:
 
 ```bash
-shellcheck hot-macropad hot-macropad-config tests/*.sh
+shellcheck hot-macropad hot-macropad-config hot-macropad-config-gui tests/*.sh
 bash tests/test_config_dir.sh
 bash tests/test_config_editor.sh
+bash tests/test_config_gui.sh
 ```
 
 The version is set in the `VERSION` file. Every release has a Git tag with exactly

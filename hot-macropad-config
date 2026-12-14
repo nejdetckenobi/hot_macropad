@@ -331,6 +331,7 @@ edit_script() {
 
 # --- Menus -----------------------------------------------------------------
 
+UI_COMMAND=whiptail
 ui() { whiptail --title "Hot Macropad" "$@" 3>&1 1>&2 2>&3; }
 message() { ui --msgbox -- "$1" 18 76 || true; }
 confirm() { ui --defaultno --yesno -- "$1" 22 76; }
@@ -339,6 +340,15 @@ menu() {
     local text="$1"
     shift
     ui --menu -- "$text" 20 76 10 "$@"
+}
+
+# Runs inside $(...), so the prompt must not go to stdout.
+ask_key() {
+    {
+        clear
+        echo "Press a key on \"$1\" (15 seconds)..."
+    } >&2
+    read_key "$1"
 }
 
 # Ask for the password on a plain screen, before output is captured.
@@ -501,9 +511,7 @@ page_menu() {
 
         case "$key" in
             press)
-                clear
-                echo "Press a key on \"$alias\" (15 seconds)..."
-                if ! key=$(read_key "$alias"); then
+                if ! key=$(ask_key "$alias"); then
                     message "No key was pressed."
                     continue
                 fi
@@ -537,7 +545,7 @@ key_menu() {
         if has_option "$config" lock-insensitive; then locked=on; fi
 
         action=$(menu "$key" \
-            edit "Open the script in your editor" \
+            edit "Edit the script" \
             sync "Wait for the script, allows PAGE=... (now $sync)" \
             lock "Also run while the screen is locked (now $locked)" \
             delete "Delete the script and its options") || return 0
@@ -565,7 +573,7 @@ main() {
         echo "Run this as your normal user, not as root." >&2
         exit 1
     fi
-    for command_name in whiptail sudo udevadm systemctl evtest; do
+    for command_name in "$UI_COMMAND" sudo udevadm systemctl evtest; do
         if ! command -v "$command_name" >/dev/null 2>&1; then
             echo "$command_name is required but not installed" >&2
             exit 1

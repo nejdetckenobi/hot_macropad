@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0 - 2026-12-14
+
+- Added `hot-macropad-config-gui`, the same editor with `zenity` dialogs.
+
 ## 0.5.0 - 2026-12-13
 
 - Added key script editing to `hot-macropad-config`: pick a key by pressing it,

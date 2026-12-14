@@ -52,6 +52,7 @@ jobs:
 
           install -Dm755 hot-macropad "$package_root/usr/bin/hot-macropad"
           install -Dm755 hot-macropad-config "$package_root/usr/bin/hot-macropad-config"
+          install -Dm755 hot-macropad-config-gui "$package_root/usr/bin/hot-macropad-config-gui"
           install -Dm644 hot-macropad@.service \
             "$package_root/usr/lib/systemd/user/hot-macropad@.service"
           install -Dm644 README.md \
@@ -81,7 +82,7 @@ jobs:
           Architecture: all
           Maintainer: Nejdet Çağdaş Yücesoy <nejdetyucesoy@gmail.com>
           Depends: evtest, whiptail
-          Recommends: sudo, xdotool
+          Recommends: sudo, xdotool, zenity
           Description: Script-driven macropad daemon using evdev
            Hot Macropad is a user-level daemon that binds Linux input devices
            to executable scripts. Each key can trigger a shell script and

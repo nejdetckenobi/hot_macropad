@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+
+# The same editor as hot-macropad-config, with zenity dialogs.
+# Usage: hot-macropad-config-gui
+
+SELF=$(realpath "${BASH_SOURCE[0]}")
+# shellcheck source=hot-macropad-config
+source "${SELF%/*}/hot-macropad-config"
+
+# Everything below replaces the terminal parts of hot-macropad-config.
+# shellcheck disable=SC2034
+UI_COMMAND=zenity
+VISUAL=edit_dialog
+export SUDO_ASKPASS="$SELF"
+
+ui() { zenity --title="Hot Macropad" --width=600 "$@"; }
+message() { ui --info --no-markup --text="$1" || true; }
+confirm() { ui --question --no-markup --default-cancel --text="$1"; }
+# zenity takes a single "_" in this text as a keyboard shortcut mark.
+ask() { ui --entry --text="${1//_/__}"; }
+menu() {
+    local text="$1" choice=""
+    shift
+
+    # OK without a selected row succeeds with no output. The space in front of
+    # every cell keeps zenity from reading page names like "-x" as options.
+    while [[ -z "$choice" ]]; do
+        choice=$(ui --list --height=450 --text="$text" --hide-header \
+            --column=Name --column=Description "${@/#/ }") || return 1
+    done
+    echo "${choice# }"
+}
+
+# The dialog closes when its input ends, so when this subshell exits.
+ask_key() (
+    exec 4> >(ui --progress --pulsate --auto-close --no-cancel \
+        --text="Press a key on \"$1\" (15 seconds)..." >/dev/null)
+    read_key "$1"
+)
+
+# Cancel and zenity errors leave the file as it is.
+edit_dialog() {
+    local text
+
+    text=$(ui --text-info --editable --height=600 --title="${1##*/}" --filename="$1") || return 0
+    printf '%s\n' "$text" >"$1"
+}
+
+clear() { :; }
+sudo() { command sudo -A "$@"; }
+get_sudo() { sudo -v; }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    if [[ $# -gt 0 ]]; then
+        # sudo runs SUDO_ASKPASS with its prompt as the argument.
+        ui --password
+    elif [[ -t 0 ]]; then
+        main
+    else
+        # Without a terminal, sudo would ask for the password at every command.
+        exec script -qec "${SELF@Q}" /dev/null
+    fi
+fi
